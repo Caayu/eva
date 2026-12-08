@@ -132,6 +132,10 @@ $ eva config --cwd missing --json
   or environment variable override.
 - Paths are normalized as text. Symbolic links are not resolved, and `~` and variables such as
   `$HOME` or `%USERPROFILE%` are not expanded by EVA.
+- The configuration file is type-checked through the open handle and read with a hard 64 KiB limit.
+  This does not isolate EVA from the file system: symbolic links are followed, another process may
+  change the contents while they are read, and a stalled network or virtual file system can block.
+  The workspace check likewise only reflects the moment it ran.
 - The workspace is not inspected: EVA does not detect repositories, languages or tools.
 - JSON comments and trailing commas are not accepted. Errors about invalid JSON give no line number,
   so that file contents are never echoed.

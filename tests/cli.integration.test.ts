@@ -1,5 +1,6 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -133,6 +134,50 @@ describe('compiled eva config', () => {
     expect(results.map((result) => result.status)).toEqual([0, 0, 3]);
     expect(JSON.stringify(results)).not.toContain('do-not-print-me');
     expect(listTree(directory)).toEqual(before);
+  });
+});
+
+describe('special files given as configuration', () => {
+  afterEach(removeTempDirs);
+
+  /** Runs with a time limit, so that a read that blocks fails the test instead of hanging it. */
+  const load = (path: string): { status: number | null; stdout: string } => {
+    const { status, stdout } = spawnSync(
+      process.execPath,
+      [bin, 'config', '--config', path, '--json'],
+      { encoding: 'utf8', timeout: 4000 },
+    );
+    return { status, stdout };
+  };
+  const rejected = {
+    status: 3,
+    stdout: expect.stringContaining('"code":"CONFIG_UNREADABLE"') as string,
+  };
+
+  // `stat` reports a Windows named pipe as a regular file; only the open handle reveals it.
+  it.runIf(process.platform === 'win32')(
+    'rejects a silent named pipe without blocking',
+    async () => {
+      const pipe = `\\\\.\\pipe\\eva-test-${String(process.pid)}`;
+      const server = createServer();
+      await new Promise<void>((resolve) => server.listen(pipe, resolve));
+      try {
+        expect(load(pipe)).toEqual(rejected);
+      } finally {
+        server.close();
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')('rejects a FIFO without waiting for a writer', () => {
+    const fifo = join(makeTempDir(), 'eva.json');
+    execFileSync('mkfifo', [fifo]);
+
+    expect(load(fifo)).toEqual(rejected);
+  });
+
+  it.skipIf(process.platform === 'win32')('rejects an endless device', () => {
+    expect(load('/dev/zero')).toEqual(rejected);
   });
 });
 

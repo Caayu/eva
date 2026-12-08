@@ -1,4 +1,5 @@
-import { readFileSync, statSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs';
+import type { Stats } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import type { ConfigData, ValueSource } from './contract.js';
 import { resolveEnvironment } from './environment.js';
@@ -23,22 +24,51 @@ function invalidConfig(path: string, reason: string): EvaError {
   return new EvaError('CONFIG_INVALID', `Configuration file ${quotePath(path)} ${reason}`);
 }
 
+/** Throws unless the status is that of a regular file. */
+function assertRegularFile(stats: Stats, path: string): void {
+  if (!stats.isFile()) {
+    throw new EvaError('CONFIG_UNREADABLE', `Configuration path is not a file: ${quotePath(path)}`);
+  }
+}
+
+/**
+ * Reads a regular file of at most `MAX_CONFIG_BYTES`. The limit applies to the bytes actually read,
+ * so it holds even if the file changes meanwhile.
+ */
+function readBounded(path: string): Buffer {
+  // Spares devices from being opened at all. The path may be replaced right after, so only the check
+  // on the descriptor below is decisive.
+  assertRegularFile(statSync(path), path);
+  // Without O_NONBLOCK, opening a FIFO waits for a writer. Windows does not define the flag, and the
+  // missing value adds nothing.
+  const descriptor = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    // Windows reports a named pipe as a file in `stat`, but not here.
+    assertRegularFile(fstatSync(descriptor), path);
+
+    // One byte beyond the limit tells an oversized file apart from one that just fits.
+    const buffer = Buffer.alloc(MAX_CONFIG_BYTES + 1);
+    let length = 0;
+    let count: number;
+    do {
+      count = readSync(descriptor, buffer, length, buffer.length - length, null);
+      length += count;
+    } while (count > 0 && length < buffer.length);
+
+    if (length > MAX_CONFIG_BYTES) {
+      throw invalidConfig(path, `is larger than ${String(MAX_CONFIG_BYTES)} bytes`);
+    }
+    return buffer.subarray(0, length);
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
 function readConfigText(path: string): string {
   let bytes: Buffer;
 
   try {
-    const stats = statSync(path);
-    // Also refuses devices and pipes, which could block or never end.
-    if (!stats.isFile()) {
-      throw new EvaError(
-        'CONFIG_UNREADABLE',
-        `Configuration path is not a file: ${quotePath(path)}`,
-      );
-    }
-    if (stats.size > MAX_CONFIG_BYTES) {
-      throw invalidConfig(path, `is larger than ${String(MAX_CONFIG_BYTES)} bytes`);
-    }
-    bytes = readFileSync(path);
+    bytes = readBounded(path);
   } catch (error) {
     if (error instanceof EvaError) {
       throw error;
