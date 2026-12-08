@@ -1,6 +1,6 @@
 /**
  * Packs the package as npm would publish it and checks the tarball: exact contents, no leftovers of
- * earlier builds, reproducibility and size. Then installs it into an empty temporary project, runs the
+ * earlier builds, no links to files that are not packed, reproducibility and size. Then installs it into an empty temporary project, runs the
  * installed `eva` command and checks its source maps. Run it with `npm run test:package`.
  */
 import assert from 'node:assert/strict';
@@ -96,6 +96,15 @@ try {
     'Unexpected or missing files in the tarball',
   );
 
+  // Relative links in packed documents must lead to packed files.
+  for (const document of expected.filter((path) => path.endsWith('.md'))) {
+    const text = readFileSync(join(repository, document), 'utf8');
+    const broken = [...text.matchAll(/\]\(([^)#\s]+)/g)]
+      .map(([, target]) => target)
+      .filter((target) => !/^[a-z]+:/i.test(target) && !expected.includes(target));
+    assert.deepEqual(broken, [], `${document} links to files that are not packed`);
+  }
+
   assert.equal(pack('second').shasum, packed.shasum, 'Two packs of the same sources differ');
 
   const project = join(root, 'project');
@@ -131,7 +140,7 @@ try {
 
   assert.equal(JSON.parse(eva(['scan', '--json'], 2)).error.code, 'UNKNOWN_COMMAND');
 
-  const script = "const eva = await import('eva'); console.log(eva.SCHEMA_VERSION);";
+  const script = "const eva = await import('evolve-anything'); console.log(eva.SCHEMA_VERSION);";
   assert.equal(
     run(process.execPath, ['--input-type=module', '--eval', script], { cwd: project }),
     '1\n',
@@ -148,7 +157,7 @@ try {
     assert.deepEqual(map.sourcesContent, [source], `${name}.js.map lacks its source`);
   }
   // A real stack trace: `run()` given a non-array throws inside the installed CLI.
-  const crash = "const { run } = await import('./node_modules/eva/dist/cli/run.js'); run(null);";
+  const crash = `const { run } = await import('./node_modules/${manifest.name}/dist/cli/run.js'); run(null);`;
   const crashed = spawnSync(
     process.execPath,
     ['--enable-source-maps', '--input-type=module', '--eval', crash],

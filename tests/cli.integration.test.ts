@@ -256,7 +256,7 @@ describe('compiled eva doctor', () => {
 
 describe('library entrypoint', () => {
   it('produces no output and no exit code when imported', () => {
-    const script = "await import('eva'); console.log(process.exitCode ?? 'unset');";
+    const script = "await import('evolve-anything'); console.log(process.exitCode ?? 'unset');";
 
     expect(node(['--input-type=module', '--eval', script, '--', 'scan'])).toEqual({
       status: 0,
