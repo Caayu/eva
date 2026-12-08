@@ -55,6 +55,14 @@ describe('compiled CLI', () => {
     });
   });
 
+  it('does not write raw C1 controls received from the command line', () => {
+    expect(eva('\u009b31m')).toEqual({
+      status: 2,
+      stdout: '',
+      stderr: 'eva: Unknown command: "\\u009b31m"\nRun \'eva --help\' for usage.\n',
+    });
+  });
+
   it('writes JSON errors to stdout and exits with code 2', () => {
     const result = eva('scan', '--json');
 

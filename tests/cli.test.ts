@@ -75,12 +75,34 @@ describe('run', () => {
     });
   });
 
-  it.each([[['\u001b[31mred']], [['\u001b[31mred', '--json']]])(
-    'never writes raw escape characters echoed from arguments (%j)',
-    (args) => {
-      const { stdout, stderr } = run(args);
+  // ESC (C0), DEL, C1 controls such as CSI and OSC, line separators and bidirectional controls.
+  const hostile = [
+    ...[0x1b, 0x7f, 0x80, 0x9b, 0x9d, 0x9f],
+    ...[0x2028, 0x2029, 0x061c, 0x200f, 0x202e, 0x2066],
+  ].map((code) => String.fromCharCode(code));
 
-      expect(stdout + stderr).not.toContain('\u001b');
-    },
-  );
+  describe.each(hostile)('with the hostile character %j in an argument', (character) => {
+    const value = `a${character}b`;
+    const escaped = `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`;
+
+    it.each([[[value]], [[`--${value}`]], [['version', value]]])(
+      'echoes it escaped for %j',
+      (args) => {
+        const text = run(args);
+        const json = run([...args, '--json']);
+
+        for (const output of [text.stderr, json.stdout]) {
+          expect(output).not.toContain(character);
+          expect(output).toContain(escaped);
+        }
+        expect(JSON.parse(json.stdout)).toMatchObject({
+          error: { message: expect.stringContaining(escaped) as string },
+        });
+      },
+    );
+  });
+
+  it('echoes printable non-ASCII arguments unchanged', () => {
+    expect(run(['análise-€-😀']).stderr).toContain('"análise-€-😀"');
+  });
 });

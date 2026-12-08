@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util';
 import { SCHEMA_VERSION } from '../contract.js';
 import type { CliResponse, ErrorCode, ErrorDetail, VersionData } from '../contract.js';
+import { safeStringify } from '../escape.js';
 import { VERSION } from '../index.js';
 
 /** Exit code 1 is left to Node.js, which uses it for uncaught exceptions. */
@@ -64,7 +65,7 @@ function parse(args: readonly string[]): Invocation {
     error: { code, message },
   });
   // Quoting escapes control characters, so arguments cannot inject terminal sequences.
-  const quote = (value: string): string => JSON.stringify(value);
+  const quote = (value: string): string => safeStringify(value);
 
   const flags = new Set<string>();
   let command: 'version' | undefined;
@@ -107,7 +108,7 @@ function parse(args: readonly string[]): Invocation {
 
 /** Serializes a response as a single line. In JSON mode it is the only thing written to stdout. */
 function toJson(response: CliResponse<VersionData>): string {
-  return `${JSON.stringify(response)}\n`;
+  return `${safeStringify(response)}\n`;
 }
 
 /** Runs the CLI for the given arguments (without the Node.js and script paths). */
