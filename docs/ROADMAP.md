@@ -4,6 +4,15 @@ This roadmap lists planned versions. Only the foundation has been implemented; e
 **planned and not yet available**. Detailed scope is defined when work on a version starts, and the
 plan may change.
 
+## Requirements for every version
+
+**Token efficiency** is a cross-cutting requirement, as decided in
+[ADR 0001](adr/0001-token-efficiency.md): each version must keep what it returns to agents relevant
+and bounded, without weakening evidence. It is not deferred to the evaluation version, which adds to,
+and does not replace, measurement along the way.
+
+## Versions
+
 | Version | Theme                     | Status                  |
 | ------- | ------------------------- | ----------------------- |
 | v0.1.0  | Foundation                | Implemented, unreleased |

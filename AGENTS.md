@@ -21,6 +21,19 @@ EVA (Evolve Anything) is a TypeScript project running on Node.js, managed with n
 agent-agnostic, language-agnostic, evidence-first, local-first, token-efficient and
 security-conscious.
 
+## Token efficiency
+
+A mandatory architectural requirement; see [ADR 0001](docs/adr/0001-token-efficiency.md).
+
+- Process deterministically and locally first.
+- Return only relevant context, in compact, bounded responses that can be expanded on demand.
+- Prefer incremental indexing, caching and reuse of evidence.
+- Read excerpts instead of whole files when they are enough, and avoid redundant tool calls.
+- Eco will be the default investigation mode.
+- No internal LLM calls, mandatory embeddings or multi-agent orchestration without proven benefit.
+- Measure token savings on equivalent tasks with and without EVA.
+- Never sacrifice the quality of evidence to save context.
+
 ## Working rules
 
 - Run `npm run check` before declaring a task complete, and report the actual results.

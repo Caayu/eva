@@ -341,7 +341,8 @@ These principles guide the design of future work:
 - **Language-agnostic:** not tied to a specific programming language.
 - **Evidence-first:** conclusions should be backed by verifiable evidence.
 - **Local-first:** work should happen on the user's machine by default.
-- **Token-efficient:** agents should receive only the context they need.
+- **Token-efficient:** agents should receive only the context they need. This is a requirement for
+  all future work; see [ADR 0001](docs/adr/0001-token-efficiency.md).
 - **Security-conscious:** analyzed code and its contents are treated with care.
 
 ## Development
@@ -363,6 +364,7 @@ npm run check
 | `npm test`             | Build, then run the test suite once            |
 | `npm run test:watch`   | Run tests in watch mode                        |
 | `npm run check`        | Run formatting, lint, types, tests and a build |
+| `npm run test:package` | Install the built tarball and run its CLI      |
 
 ## Project layout
 
@@ -370,7 +372,8 @@ npm run check
 src/      Environment, configuration and tool discovery, and the JSON contract
 src/cli/  Command-line interface
 tests/    Vitest unit and integration tests
-docs/     Project documentation
+scripts/  Check of the packaged CLI
+docs/     Project documentation and decision records
 ```
 
 ## Contributing
