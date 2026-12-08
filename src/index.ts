@@ -4,9 +4,12 @@ export const VERSION = '0.1.0';
 export { SCHEMA_VERSION } from './contract.js';
 export type {
   CliResponse,
+  ConfigData,
+  Environment,
   ErrorCode,
   ErrorDetail,
   ErrorResponse,
   SuccessResponse,
+  ValueSource,
   VersionData,
 } from './contract.js';

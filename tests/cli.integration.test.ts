@@ -1,7 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { listTree, makeTempDir, removeTempDirs } from './temp.js';
 
 const root = new URL('../', import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL('package.json', root), 'utf8')) as {
@@ -11,12 +13,15 @@ const manifest = JSON.parse(readFileSync(new URL('package.json', root), 'utf8'))
 /** The compiled file registered as the `eva` executable. */
 const bin = fileURLToPath(new URL(manifest.bin.eva, root));
 
-function node(args: string[]): { status: number | null; stdout: string; stderr: string } {
+function node(
+  args: string[],
+  cwd = fileURLToPath(root),
+): { status: number | null; stdout: string; stderr: string } {
   const { status, stdout, stderr } = spawnSync(process.execPath, args, {
-    cwd: fileURLToPath(root),
+    cwd,
     encoding: 'utf8',
-    // Ask for colors to prove that the output does not depend on it.
-    env: { ...process.env, FORCE_COLOR: '1' },
+    // Ask for colors to prove that the output does not depend on it, and plant a fake secret.
+    env: { ...process.env, FORCE_COLOR: '1', EVA_TEST_TOKEN: 'do-not-print-me' },
   });
   return { status, stdout, stderr };
 }
@@ -72,6 +77,62 @@ describe('compiled CLI', () => {
       ok: false,
       error: { code: 'UNKNOWN_COMMAND', message: 'Unknown command: "scan"' },
     });
+  });
+});
+
+describe('compiled eva config', () => {
+  afterEach(removeTempDirs);
+
+  const config = (directory: string, ...args: string[]): ReturnType<typeof node> =>
+    node([bin, 'config', ...args], directory);
+
+  it('resolves relative paths against the directory it is started in', () => {
+    const directory = makeTempDir();
+    const workspace = join(directory, 'my project ü');
+    mkdirSync(workspace);
+    writeFileSync(join(directory, 'eva.json'), '{"workspace":"my project ü"}');
+
+    const result = config(directory, '--config', 'eva.json', '--json');
+
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      schemaVersion: 1,
+      ok: true,
+      data: {
+        environment: { workingDirectory: directory, workspace },
+        configFile: join(directory, 'eva.json'),
+        sources: { workspace: 'config' },
+      },
+    });
+  });
+
+  it('exits with code 3 when the workspace does not exist', () => {
+    const result = config(makeTempDir(), '--cwd', 'missing', '--json');
+
+    expect(result).toMatchObject({ status: 3, stderr: '' });
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: false,
+      error: { code: 'WORKSPACE_NOT_FOUND' },
+    });
+  });
+
+  it('neither runs workspace code, changes files nor prints environment variables', () => {
+    const directory = makeTempDir();
+    const code = "require('node:fs').writeFileSync('executed', '');";
+    writeFileSync(join(directory, 'eva.config.js'), code);
+    writeFileSync(join(directory, 'index.js'), code);
+    writeFileSync(join(directory, 'package.json'), '{"scripts":{"prepare":"node index.js"}}');
+    const before = listTree(directory);
+
+    const results = [
+      config(directory),
+      config(directory, '--json'),
+      config(directory, '--config', 'eva.config.js'),
+    ];
+
+    expect(results.map((result) => result.status)).toEqual([0, 0, 3]);
+    expect(JSON.stringify(results)).not.toContain('do-not-print-me');
+    expect(listTree(directory)).toEqual(before);
   });
 });
 
