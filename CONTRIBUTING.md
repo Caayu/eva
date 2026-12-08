@@ -24,6 +24,7 @@ before a change is submitted; run `npm run test:package` too when the build or t
 | `npm run test:watch`   | Run tests in watch mode                            |
 | `npm run check`        | Run formatting, lint, types, tests and a build     |
 | `npm run test:package` | Check the tarball, then install it and run its CLI |
+| `npm run baseline`     | Measure package size, JSON bytes and run time      |
 
 CI runs `check` and `test:package` on Windows, Linux and macOS with Node.js 22.13.0, 24 and 26.
 
@@ -33,7 +34,7 @@ CI runs `check` and `test:package` on Windows, Linux and macOS with Node.js 22.1
 src/      Environment, configuration and tool discovery, and the JSON contract
 src/cli/  Command-line interface
 tests/    Vitest unit and integration tests
-scripts/  Build and package check
+scripts/  Build, package check and baseline measurement
 docs/     Reference documentation and decision records
 ```
 

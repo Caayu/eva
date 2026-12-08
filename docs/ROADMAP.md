@@ -27,3 +27,16 @@ and does not replace, measurement along the way.
 | v0.10.0 | Extensibility             | Planned                 |
 | v0.11.0 | Evaluation and Hardening  | Planned                 |
 | v1.0.0  | Public Release            | Planned                 |
+
+## State of the foundation
+
+As of 2026-12-08, v0.1.0 provides the `version`, `config` and `doctor` commands, JSON schema version 1,
+no runtime dependencies, CI on nine environments, a [verified package](PACKAGING.md) named
+`evolve-anything` and an [efficiency baseline](BASELINE.md).
+
+It is not released: there is no tag, the package is `private` and it is not on npm. Before a first
+publication:
+
+- enable private vulnerability reporting, which is disabled; see [SECURITY.md](../SECURITY.md);
+- confirm the package name is still available;
+- decide the version and release process, then remove `private`.
