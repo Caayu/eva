@@ -11,6 +11,8 @@ import { discoverTools } from '../src/tools.js';
 type Entry = 'executable' | 'plain' | 'directory' | 'alias' | 'broken-link';
 
 const files = vi.hoisted(() => new Map<string, string>());
+/** Error codes of links that `stat` cannot follow, when not the EACCES of an alias. */
+const codes = vi.hoisted(() => new Map<string, string>());
 
 vi.mock('node:fs', async (importOriginal) => {
   const fail = (code: string): never => {
@@ -22,7 +24,7 @@ vi.mock('node:fs', async (importOriginal) => {
       const entry = files.get(path);
       if (entry === undefined || entry === 'broken-link') return fail('ENOENT');
       // This is how Node.js fails on a Windows app execution alias.
-      if (entry === 'alias') return fail('EACCES');
+      if (entry === 'alias') return fail(codes.get(path) ?? 'EACCES');
       return { isFile: () => entry !== 'directory' };
     }),
     accessSync: vi.fn((path: string) => {
@@ -36,6 +38,7 @@ vi.mock('node:fs', async (importOriginal) => {
 
 beforeEach(() => {
   files.clear();
+  codes.clear();
   vi.clearAllMocks();
 });
 
@@ -127,12 +130,61 @@ describe('Windows', () => {
     );
   });
 
-  it('reports an app execution alias in its place on PATH', () => {
-    present({ 'C:\\Apps\\python.exe': 'alias', [`${bin}\\python.exe`]: 'executable' });
-    const report = find('win32', `C:\\Apps;${bin}`, 'python', '.EXE');
+  const apps = 'C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps';
 
-    expect(report).toMatchObject({ status: 'found', path: 'C:\\Apps\\python.exe', version: null });
-    expect(report?.limitations).toEqual([expect.stringContaining('app execution alias')]);
+  it.each([apps, `${apps}\\Publisher.App_abc123`, apps.toUpperCase()])(
+    'reports a probable app execution alias in its place on PATH: %s',
+    (aliases) => {
+      present({ [`${aliases}\\python.exe`]: 'alias', [`${bin}\\python.exe`]: 'executable' });
+      const report = find('win32', `${aliases};${bin}`, 'python', '.EXE');
+
+      expect(report).toMatchObject({
+        status: 'found',
+        path: `${aliases}\\python.exe`,
+        version: null,
+      });
+      expect(report?.limitations).toEqual([
+        expect.stringContaining('Probably a Windows app execution alias'),
+      ]);
+    },
+  );
+
+  it.each([
+    ['outside the alias directory', 'C:\\Apps', 'EACCES'],
+    ['in a directory that only resembles it', 'C:\\Microsoft\\WindowsAppsBackup', 'EACCES'],
+    ['failing with another error', apps, 'ELOOP'],
+    ['failing with an unknown error', apps, 'UNKNOWN'],
+  ])('does not call a link an alias when %s', (_case, directory, code) => {
+    present({ [`${directory}\\git.exe`]: 'alias' });
+    codes.set(`${directory}\\git.exe`, code);
+
+    const missing = find('win32', directory, 'git', '.EXE');
+    expect(missing).toMatchObject({
+      status: 'not_found',
+      path: null,
+      limitations: [expect.stringContaining('could not be followed')],
+    });
+    expect(JSON.stringify(missing)).not.toContain('alias');
+
+    present({ [`${bin}\\git.exe`]: 'executable' });
+
+    expect(find('win32', `${directory};${bin}`, 'git', '.EXE')).toMatchObject({
+      status: 'found',
+      path: `${bin}\\git.exe`,
+      limitations: [expect.stringContaining('could not be followed')],
+    });
+  });
+
+  it('counts empty entries among the ignored ones', () => {
+    const data = discoverTools({
+      platform: 'win32',
+      searchPath: `;${bin};;"";`,
+      pathExt: '.EXE',
+    });
+
+    expect(data.limitations).toContain(
+      'Ignored PATH entries that are not local absolute paths: 4.',
+    );
   });
 
   it('skips broken links', () => {

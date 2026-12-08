@@ -125,12 +125,18 @@ describe('precedence', () => {
 });
 
 describe('ignored entries', () => {
-  it('counts relative entries, but not empty ones', () => {
-    const searchPath = ['', 'bin', '.', '', join(root)].join(delimiter);
+  const ignored = (count: number): string =>
+    `Ignored PATH entries that are not local absolute paths: ${String(count)}.`;
 
-    expect(discover(searchPath).limitations).toContain(
-      'Ignored PATH entries that are not local absolute paths: 2.',
-    );
+  it('counts empty and relative entries', () => {
+    const searchPath = ['', 'bin', '.', '', root, ''].join(delimiter);
+
+    expect(discover(searchPath).limitations).toContain(ignored(5));
+    expect(discover(delimiter).limitations).toContain(ignored(2));
+  });
+
+  it.each([[undefined], ['']])('has no entry to ignore when PATH is %j', (searchPath) => {
+    expect(discover(searchPath).limitations).toHaveLength(2);
     expect(discover(root).limitations).toHaveLength(2);
   });
 });

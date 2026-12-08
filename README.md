@@ -166,11 +166,13 @@ Only `PATH` and `PATHEXT` are read from the environment.
 
 - **Linux and macOS:** a match is a regular file with execute permission. Links are followed.
 - **Windows:** names are completed with the extensions in `PATHEXT`, in order, or with `.com`,
-  `.exe`, `.bat` and `.cmd` if it is unset. App execution aliases, such as those in
-  `WindowsApps`, are reported and labeled.
+  `.exe`, `.bat` and `.cmd` if it is unset. A link that cannot be followed is reported, labeled as a
+  probable app execution alias, only when access to it is denied inside `Microsoft\WindowsApps`.
+  Other such links are skipped, with a note.
 - Empty and relative entries are never searched, so the current directory is only searched if
   `PATH` names it by an absolute path. On Windows, entries must start with a drive letter: UNC and
-  device paths are ignored too.
+  device paths are ignored too. Every ignored entry is counted, including empty ones such as the one
+  after a trailing separator.
 
 A tool is `found`, `not_found` or `unsupported` (MSVC outside Windows). Missing tools are a normal
 result: the exit code is `0`.

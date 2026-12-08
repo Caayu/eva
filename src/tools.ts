@@ -39,10 +39,12 @@ function searchDirectories({ platform, searchPath }: DiscoveryHost): {
   ignored: number;
 } {
   const windows = platform === 'win32';
-  const entries = (searchPath ?? '')
-    .split(windows ? ';' : ':')
-    .map((entry) => (windows ? entry.replace(/^"(.*)"$/, '$1') : entry))
-    .filter((entry) => entry !== '');
+  // Empty entries are entries too, and are counted when ignored. An unset or empty `PATH` has none.
+  const entries = searchPath
+    ? searchPath
+        .split(windows ? ';' : ':')
+        .map((entry) => (windows ? entry.replace(/^"(.*)"$/, '$1') : entry))
+    : [];
   const directories = entries.filter((entry) =>
     windows ? /^[a-z]:[\\/]/i.test(entry) : posix.isAbsolute(entry),
   );
@@ -63,8 +65,22 @@ function suffixes({ platform, pathExt }: DiscoveryHost): string[] {
   return extensions.length > 0 ? extensions : ['.com', '.exe', '.bat', '.cmd'];
 }
 
-/** Classifies a candidate path using metadata only. Nothing is opened or executed. */
-function inspect(path: string, platform: NodeJS.Platform): 'file' | 'alias' | undefined {
+/** The per-user directory of Windows app execution aliases, or a package directory inside it. */
+const ALIAS_DIRECTORY = /\\microsoft\\windowsapps\\([^\\]+\\)?[^\\]+$/i;
+
+function isLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Classifies a candidate path using metadata only. Nothing is opened or executed. A `link` is a
+ * Windows link that cannot be followed and that nothing else identifies.
+ */
+function inspect(path: string, platform: NodeJS.Platform): 'file' | 'alias' | 'link' | undefined {
   try {
     if (!statSync(path).isFile()) {
       return undefined;
@@ -74,15 +90,14 @@ function inspect(path: string, platform: NodeJS.Platform): 'file' | 'alias' | un
     }
     return 'file';
   } catch (error) {
-    // Windows app execution aliases are links that `stat` cannot follow. A broken link, in contrast,
-    // fails with ENOENT.
-    const unfollowable =
-      platform === 'win32' && error instanceof Error && 'code' in error && error.code !== 'ENOENT';
-    try {
-      return unfollowable && lstatSync(path).isSymbolicLink() ? 'alias' : undefined;
-    } catch {
+    const code = error instanceof Error && 'code' in error ? error.code : undefined;
+    // A broken link fails with ENOENT.
+    if (platform !== 'win32' || code === 'ENOENT' || !isLink(path)) {
       return undefined;
     }
+    // Node.js cannot tell an app execution alias from another link. Failing with EACCES inside the
+    // directory that holds the aliases is the evidence available.
+    return code === 'EACCES' && ALIAS_DIRECTORY.test(path) ? 'alias' : 'link';
   }
 }
 
@@ -97,22 +112,25 @@ function locate(
   names: readonly string[],
   directories: readonly string[],
   host: DiscoveryHost,
-): Match | undefined {
+): { match: Match | undefined; skippedLink: boolean } {
   const paths = host.platform === 'win32' ? win32 : posix;
   const endings = suffixes(host);
+  let skippedLink = false;
 
   for (const name of names) {
     for (const directory of directories) {
       for (const ending of endings) {
         const path = paths.join(directory, `${name}${ending}`);
         const kind = inspect(path, host.platform);
-        if (kind !== undefined) {
-          return { name, path, kind };
+        if (kind === 'link') {
+          skippedLink = true;
+        } else if (kind !== undefined) {
+          return { match: { name, path, kind }, skippedLink };
         }
       }
     }
   }
-  return undefined;
+  return { match: undefined, skippedLink };
 }
 
 /** Only the version of the Node.js running EVA is known without executing anything. */
@@ -133,7 +151,7 @@ function matchLimitations(id: ToolId, match: Match, platform: NodeJS.Platform): 
   const limitations: string[] = [];
   if (match.kind === 'alias') {
     limitations.push(
-      'Windows app execution alias: its target is unknown and may only offer to install the tool.',
+      'Probably a Windows app execution alias: its target is unverified and may only offer to install the tool.',
     );
   }
   if (platform === 'win32' && /\.(bat|cmd)$/i.test(match.path)) {
@@ -175,11 +193,18 @@ function report(
     return missing('unsupported', 'MSVC only exists on Windows.');
   }
 
-  const match = locate(names, directories, host);
+  const { match, skippedLink } = locate(names, directories, host);
+  const skipped = skippedLink
+    ? ['Skipped a link on PATH that could not be followed: its target is unknown.']
+    : [];
   if (match === undefined) {
     return id === 'msvc'
-      ? missing('not_found', 'MSVC is usually on PATH only in a Visual Studio developer shell.')
-      : missing('not_found');
+      ? missing(
+          'not_found',
+          ...skipped,
+          'MSVC is usually on PATH only in a Visual Studio developer shell.',
+        )
+      : missing('not_found', ...skipped);
   }
 
   return {
@@ -187,7 +212,7 @@ function report(
     status: 'found',
     path: match.path,
     version: knownVersion(id, match.path),
-    limitations: matchLimitations(id, match, host.platform),
+    limitations: [...skipped, ...matchLimitations(id, match, host.platform)],
   };
 }
 
