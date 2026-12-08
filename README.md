@@ -27,7 +27,8 @@ node dist/cli/bin.js --help
 To get an `eva` command on your `PATH`, run `npm link` in the repository (undo it with
 `npm uninstall --global eva`). The examples below assume you did.
 
-So far the CLI has been tested only on Windows.
+CI runs the checks, then installs and runs the packaged CLI, on Windows, Linux and macOS with
+Node.js 22.13.0, 24 and 26.
 
 | Command              | Result                                       |
 | -------------------- | -------------------------------------------- |
@@ -241,7 +242,7 @@ The JSON form is a single line; it is wrapped and shortened to two tools here:
   Windows.
 - EVA makes no network requests, but a mapped drive, network mount or link on `PATH` is read like
   any directory, which may reach the network or be slow.
-- The Linux and macOS rules are tested only against a simulated file system.
+- Tests use stand-in files in temporary directories, not real installations of these tools.
 
 ### Output streams
 
