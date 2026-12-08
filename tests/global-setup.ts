@@ -10,6 +10,8 @@ export default function setup(project: TestProject): void {
     execFileSync(process.execPath, [tsc, '-p', 'tsconfig.build.json'], {
       cwd: fileURLToPath(new URL('..', import.meta.url)),
       stdio: 'inherit',
+      timeout: 120_000,
+      killSignal: 'SIGKILL',
     });
   };
 

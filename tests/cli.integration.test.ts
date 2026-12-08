@@ -4,7 +4,7 @@ import { createServer } from 'node:net';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { listTree, makeTempDir, removeTempDirs } from './temp.js';
+import { SUBPROCESS_LIMIT, listTree, makeTempDir, removeTempDirs } from './temp.js';
 
 const root = new URL('../', import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL('package.json', root), 'utf8')) as {
@@ -18,12 +18,14 @@ function node(
   args: string[],
   cwd = fileURLToPath(root),
 ): { status: number | null; stdout: string; stderr: string } {
-  const { status, stdout, stderr } = spawnSync(process.execPath, args, {
+  const { status, stdout, stderr, error } = spawnSync(process.execPath, args, {
+    ...SUBPROCESS_LIMIT,
     cwd,
     encoding: 'utf8',
     // Ask for colors to prove that the output does not depend on it, and plant a fake secret.
     env: { ...process.env, FORCE_COLOR: '1', EVA_TEST_TOKEN: 'do-not-print-me' },
   });
+  if (error) throw error;
   return { status, stdout, stderr };
 }
 
@@ -145,7 +147,7 @@ describe('special files given as configuration', () => {
     const { status, stdout } = spawnSync(
       process.execPath,
       [bin, 'config', '--config', path, '--json'],
-      { encoding: 'utf8', timeout: 4000 },
+      { ...SUBPROCESS_LIMIT, encoding: 'utf8', timeout: 4000 },
     );
     return { status, stdout };
   };
@@ -171,7 +173,7 @@ describe('special files given as configuration', () => {
 
   it.skipIf(process.platform === 'win32')('rejects a FIFO without waiting for a writer', () => {
     const fifo = join(makeTempDir(), 'eva.json');
-    execFileSync('mkfifo', [fifo]);
+    execFileSync('mkfifo', [fifo], SUBPROCESS_LIMIT);
 
     expect(load(fifo)).toEqual(rejected);
   });
@@ -203,6 +205,7 @@ describe('compiled eva doctor', () => {
   /** Runs with nothing in the environment but what the test chooses. */
   function doctor(cwd: string, PATH: string): { status: number | null; stdout: string } {
     const { status, stdout } = spawnSync(process.execPath, [bin, 'doctor', '--json'], {
+      ...SUBPROCESS_LIMIT,
       cwd,
       encoding: 'utf8',
       env: {
@@ -234,7 +237,7 @@ describe('compiled eva doctor', () => {
 
     // Control: running one of them does leave a marker, so the check above can fail.
     const git = script(join(directory, 'git'));
-    execFileSync(windows ? `"${git}"` : git, { shell: windows });
+    execFileSync(windows ? `"${git}"` : git, { ...SUBPROCESS_LIMIT, shell: windows });
     expect(listTree(directory)).toContain(`${script('git')}.executed`);
   });
 

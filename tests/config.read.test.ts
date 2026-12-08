@@ -12,7 +12,7 @@ import type * as fs from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAX_CONFIG_BYTES, resolveConfiguration } from '../src/config.js';
-import { makeTempDir, removeTempDirs } from './temp.js';
+import { SUBPROCESS_LIMIT, makeTempDir, removeTempDirs } from './temp.js';
 
 // Pass-through spies, so that tests can change what happens between the file system calls.
 vi.mock('node:fs', async (importOriginal) => {
@@ -117,7 +117,7 @@ describe('descriptor checks', () => {
 
   // Windows has no FIFOs in the file system; its named pipes are covered by the CLI tests.
   it.skipIf(process.platform === 'win32')('does not block on a FIFO that replaced the file', () => {
-    execFileSync('mkfifo', [join(root, 'eva.json')]);
+    execFileSync('mkfifo', [join(root, 'eva.json')], SUBPROCESS_LIMIT);
     pretendSmallFileOnce();
 
     expect(load).toThrow('Configuration path is not a file');

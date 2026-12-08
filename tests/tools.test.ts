@@ -1,5 +1,14 @@
 /** Discovery on the real file system of the platform running the tests, with a controlled `PATH`. */
-import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { DoctorData, ToolId, ToolReport } from '../src/index.js';
@@ -189,6 +198,27 @@ describe.runIf(windows)('Windows extensions', () => {
     const git = install(directory('with space'), 'git');
 
     expect(tool(discover(`"${dirname(git)}";`), 'git').path).toBe(git);
+  });
+});
+
+/** An app execution alias of this machine, if it has any. They cannot be created by a test. */
+function realAlias(): string | undefined {
+  const aliases = join(process.env['LOCALAPPDATA'] ?? '', 'Microsoft', 'WindowsApps');
+  if (!windows || !existsSync(aliases)) {
+    return undefined;
+  }
+  return readdirSync(aliases)
+    .filter((name) => name.endsWith('.exe'))
+    .map((name) => join(aliases, name))
+    .find((path) => lstatSync(path).isSymbolicLink());
+}
+
+describe('Windows app execution aliases', () => {
+  const alias = realAlias();
+
+  // The evidence that discovery requires, checked against the real thing.
+  it.skipIf(alias === undefined)('are links that stat is denied', () => {
+    expect(() => statSync(alias ?? '')).toThrow(expect.objectContaining({ code: 'EACCES' }));
   });
 });
 

@@ -5,6 +5,9 @@ import { join } from 'node:path';
 
 const created: string[] = [];
 
+/** Time limit of the subprocesses of tests, so that a hung one fails instead of stalling the run. */
+export const SUBPROCESS_LIMIT = { timeout: 30_000, killSignal: 'SIGKILL' } as const;
+
 /** Creates an empty directory whose name contains spaces and non-ASCII characters. */
 export function makeTempDir(): string {
   // The real path is what a child process started there reports.
@@ -32,7 +35,7 @@ export function denyRead(path: string): () => void {
   if (process.platform === 'win32') {
     const { username } = userInfo();
     const icacls = (...args: string[]): void => {
-      execFileSync('icacls', [path, ...args], { stdio: 'ignore' });
+      execFileSync('icacls', [path, ...args], { ...SUBPROCESS_LIMIT, stdio: 'ignore' });
     };
     icacls('/deny', `${username}:(RD)`);
     return () => {
