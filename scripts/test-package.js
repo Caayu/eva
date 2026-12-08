@@ -1,10 +1,21 @@
 /**
- * Packs the package as npm would publish it, installs the tarball into an empty temporary project and
- * runs the installed `eva` command. Needs a built `dist/`; run it with `npm run test:package`.
+ * Packs the package as npm would publish it and checks the tarball: exact contents, no leftovers of
+ * earlier builds, reproducibility and size. Then installs it into an empty temporary project, runs the
+ * installed `eva` command and checks its source maps. Run it with `npm run test:package`.
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -39,19 +50,59 @@ const npm = (args, cwd) => run(process.execPath, [npmCli, ...args], { cwd });
 // Spaces and non-ASCII characters, as in many user directories.
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'eva package ção ')));
 try {
-  const output = npm(['pack', '--json', '--pack-destination', root], repository);
-  // An array or an object keyed by package name, depending on the version of npm.
-  const [packed] = Object.values(JSON.parse(output));
-  const unexpected = packed.files
-    .map((file) => file.path)
-    .filter((path) => !/^(dist\/|(package\.json|README\.md|LICENSE)$)/.test(path));
-  assert.deepEqual(unexpected, [], 'Unexpected files in the tarball');
+  // Leftovers of an earlier build, and a link whose target the cleanup must not follow.
+  const dist = join(repository, 'dist');
+  const outside = join(root, 'outside');
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'keep'), '');
+  mkdirSync(join(dist, 'removed'), { recursive: true });
+  const stale = [join(dist, 'stale.js'), join(dist, 'removed', 'stale.d.ts')];
+  for (const path of stale) writeFileSync(path, '');
+  // A junction on Windows, which needs no privileges; a symbolic link elsewhere.
+  rmSync(join(dist, 'link'), { recursive: true, force: true });
+  symlinkSync(outside, join(dist, 'link'), 'junction');
+
+  /** Packs into a new directory. Packing runs the `prepack` script, which rebuilds `dist/`. */
+  const pack = (name) => {
+    const destination = join(root, name);
+    mkdirSync(destination);
+    // The flag keeps the output of lifecycle scripts out of the JSON.
+    const output = npm(
+      ['pack', '--json', '--foreground-scripts=false', '--pack-destination', destination],
+      repository,
+    );
+    // An array or an object keyed by package name, depending on the version of npm.
+    const [result] = Object.values(JSON.parse(output));
+    return { ...result, tarball: join(destination, result.filename) };
+  };
+  const packed = pack('first');
+
+  assert.deepEqual(stale.filter(existsSync), [], 'The build kept stale files');
+  assert.ok(existsSync(join(outside, 'keep')), 'The cleanup followed a link out of dist/');
+
+  const sources = readdirSync(join(repository, 'src'), { recursive: true })
+    .map((path) => path.replaceAll('\\', '/'))
+    .filter((path) => path.endsWith('.ts'))
+    .map((path) => path.slice(0, -'.ts'.length));
+  const expected = [
+    'LICENSE',
+    'README.md',
+    'package.json',
+    ...sources.flatMap((name) => ['.d.ts', '.js', '.js.map'].map((end) => `dist/${name}${end}`)),
+  ];
+  assert.deepEqual(
+    packed.files.map((file) => file.path).sort(),
+    expected.sort(),
+    'Unexpected or missing files in the tarball',
+  );
+
+  assert.equal(pack('second').shasum, packed.shasum, 'Two packs of the same sources differ');
 
   const project = join(root, 'project');
   mkdirSync(project);
   writeFileSync(join(project, 'package.json'), '{"private":true}');
   // The package has no runtime dependencies, so installing it needs no network.
-  npm(['install', '--offline', '--no-audit', '--no-fund', join(root, packed.filename)], project);
+  npm(['install', '--offline', '--no-audit', '--no-fund', packed.tarball], project);
 
   /** Runs the command that npm installed, through its shim. The arguments are fixed literals. */
   const eva = (args, status = 0) =>
@@ -86,7 +137,37 @@ try {
     '1\n',
   );
 
-  process.stdout.write(`Installed and ran ${packed.filename} on Node.js ${process.version}.\n`);
+  // Each installed source map must carry the current source, and Node.js must be able to load it.
+  const installed = join(project, 'node_modules', manifest.name, 'dist');
+  for (const name of sources) {
+    const code = readFileSync(join(installed, `${name}.js`), 'utf8');
+    const mapName = `${name.split('/').at(-1)}.js.map`;
+    assert.ok(code.includes(`//# sourceMappingURL=${mapName}`), `${name}.js has no source map`);
+    const map = JSON.parse(readFileSync(join(installed, `${name}.js.map`), 'utf8'));
+    const source = readFileSync(join(repository, 'src', `${name}.ts`), 'utf8');
+    assert.deepEqual(map.sourcesContent, [source], `${name}.js.map lacks its source`);
+  }
+  // A real stack trace: `run()` given a non-array throws inside the installed CLI.
+  const crash = "const { run } = await import('./node_modules/eva/dist/cli/run.js'); run(null);";
+  const crashed = spawnSync(
+    process.execPath,
+    ['--enable-source-maps', '--input-type=module', '--eval', crash],
+    { cwd: project, encoding: 'utf8', timeout: 120_000, killSignal: 'SIGKILL' },
+  );
+  assert.match(
+    crashed.stderr,
+    /src[\\/]cli[\\/]run\.ts:\d+:\d+/,
+    'Stack trace not mapped to source',
+  );
+
+  process.stdout.write(
+    [
+      `Installed and ran ${packed.filename} on Node.js ${process.version}.`,
+      `Packed: ${packed.size} bytes. Unpacked: ${packed.unpackedSize} bytes. Files: ${packed.entryCount}.`,
+      `SHA-1: ${packed.shasum}`,
+      '',
+    ].join('\n'),
+  );
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

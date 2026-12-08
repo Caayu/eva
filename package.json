@@ -4,6 +4,20 @@
   "description": "Evolve Anything: understand any codebase, find what matters, make it better.",
   "license": "MIT",
   "private": true,
+  "keywords": [
+    "ai-agents",
+    "cli",
+    "code-analysis",
+    "developer-tools"
+  ],
+  "homepage": "https://github.com/Caayu/eva#readme",
+  "bugs": {
+    "url": "https://github.com/Caayu/eva/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Caayu/eva.git"
+  },
   "type": "module",
   "exports": {
     ".": {
@@ -21,7 +35,8 @@
     "node": "^22.13.0 || ^24.0.0 || >=26.0.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node scripts/build.js",
+    "prepack": "npm run build",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
