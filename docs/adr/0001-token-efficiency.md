@@ -37,4 +37,4 @@ Token efficiency is a mandatory requirement of every component that produces out
 - Output limits, truncation notices and cache invalidation need tests, like any other behavior.
 - Some features will take more local work or code to return less.
 - Changes to existing JSON output still follow the schema version rules in the
-  [README](../../README.md#json-contract-schema-version-1).
+  [command-line reference](../CLI.md#json-contract-schema-version-1).

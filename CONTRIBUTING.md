@@ -10,8 +10,32 @@ npm ci
 npm run check
 ```
 
-`npm run check` must pass before a change is submitted. The individual commands are listed in the
-[README](README.md#development).
+Use the Node.js versions listed in the [README](README.md#getting-started). `npm run check` must pass
+before a change is submitted; run `npm run test:package` too when the build or the package changes.
+
+| Command                | Description                                        |
+| ---------------------- | -------------------------------------------------- |
+| `npm run build`        | Remove `dist/` and compile `src/` into it          |
+| `npm run typecheck`    | Type-check sources, tests and the test config      |
+| `npm run lint`         | Run ESLint                                         |
+| `npm run format`       | Format files with Prettier                         |
+| `npm run format:check` | Check formatting without changing files            |
+| `npm test`             | Build, then run the test suite once                |
+| `npm run test:watch`   | Run tests in watch mode                            |
+| `npm run check`        | Run formatting, lint, types, tests and a build     |
+| `npm run test:package` | Check the tarball, then install it and run its CLI |
+
+CI runs `check` and `test:package` on Windows, Linux and macOS with Node.js 22.13.0, 24 and 26.
+
+## Project layout
+
+```text
+src/      Environment, configuration and tool discovery, and the JSON contract
+src/cli/  Command-line interface
+tests/    Vitest unit and integration tests
+scripts/  Build and package check
+docs/     Reference documentation and decision records
+```
 
 ## Guidelines
 
