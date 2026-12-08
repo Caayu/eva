@@ -70,3 +70,38 @@ export interface ConfigData {
     readonly workspace: ValueSource;
   };
 }
+
+/** Tools that `eva doctor` looks for. New identifiers may be added. */
+export type ToolId =
+  | 'node'
+  | 'npm'
+  | 'git'
+  | 'ripgrep'
+  | 'python'
+  | 'rust'
+  | 'cargo'
+  | 'cmake'
+  | 'gcc'
+  | 'clang'
+  | 'msvc';
+
+/** `found` only means that a matching file exists, not that the tool works. */
+export type ToolStatus = 'found' | 'not_found' | 'unsupported';
+
+export interface ToolReport {
+  readonly id: ToolId;
+  readonly status: ToolStatus;
+  /** Absolute path of the matching file, as reached through `PATH`. */
+  readonly path: string | null;
+  /** `null` when it cannot be determined without running the tool. */
+  readonly version: string | null;
+  /** Caveats about this result, intended for humans. The wording is not part of the contract. */
+  readonly limitations: readonly string[];
+}
+
+/** Payload of `eva doctor --json`. */
+export interface DoctorData {
+  readonly tools: readonly ToolReport[];
+  /** Caveats about the discovery as a whole, intended for humans. */
+  readonly limitations: readonly string[];
+}

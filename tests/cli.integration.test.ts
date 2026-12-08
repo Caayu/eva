@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { listTree, makeTempDir, removeTempDirs } from './temp.js';
@@ -178,6 +178,76 @@ describe('special files given as configuration', () => {
 
   it.skipIf(process.platform === 'win32')('rejects an endless device', () => {
     expect(load('/dev/zero')).toEqual(rejected);
+  });
+});
+
+describe('compiled eva doctor', () => {
+  afterEach(removeTempDirs);
+
+  const windows = process.platform === 'win32';
+  const commands = ['node', 'npm', 'git', 'rg', 'python', 'python3', 'py', 'rustc', 'cargo'].concat(
+    ['cmake', 'gcc', 'clang', 'cl'],
+  );
+  const script = (path: string): string => (windows ? `${path}.cmd` : path);
+
+  /** Fills a directory with commands that each leave a marker file behind if they are ever run. */
+  function installTripwires(directory: string): void {
+    const body = windows
+      ? '@echo off\r\necho ran> "%~f0.executed"\r\n'
+      : '#!/bin/sh\n: > "$0.executed"\n';
+    for (const command of commands) {
+      writeFileSync(script(join(directory, command)), body, { mode: 0o755 });
+    }
+  }
+
+  /** Runs with nothing in the environment but what the test chooses. */
+  function doctor(cwd: string, PATH: string): { status: number | null; stdout: string } {
+    const { status, stdout } = spawnSync(process.execPath, [bin, 'doctor', '--json'], {
+      cwd,
+      encoding: 'utf8',
+      env: {
+        PATH,
+        PATHEXT: '.CMD',
+        SystemRoot: process.env['SystemRoot'],
+        EVA_TEST_TOKEN: 'do-not-print-me',
+      },
+    });
+    return { status, stdout };
+  }
+
+  const statuses = (stdout: string): string[] =>
+    (JSON.parse(stdout) as { data: { tools: { id: string; status: string }[] } }).data.tools
+      .filter((tool) => tool.id !== 'msvc' || windows)
+      .map((tool) => tool.status);
+
+  it('finds commands without ever running them', () => {
+    const directory = makeTempDir();
+    installTripwires(directory);
+    const before = listTree(directory);
+
+    const result = doctor(directory, directory);
+
+    expect(result.status).toBe(0);
+    expect(new Set(statuses(result.stdout))).toEqual(new Set(['found']));
+    expect(result.stdout).not.toContain('do-not-print-me');
+    expect(listTree(directory)).toEqual(before);
+
+    // Control: running one of them does leave a marker, so the check above can fail.
+    const git = script(join(directory, 'git'));
+    execFileSync(windows ? `"${git}"` : git, { shell: windows });
+    expect(listTree(directory)).toContain(`${script('git')}.executed`);
+  });
+
+  it('searches neither the working directory nor relative entries', () => {
+    const directory = makeTempDir();
+    installTripwires(directory);
+    mkdirSync(join(directory, 'bin'));
+    installTripwires(join(directory, 'bin'));
+
+    const result = doctor(directory, ['', '.', 'bin', ''].join(delimiter));
+
+    expect(result.status).toBe(0);
+    expect(new Set(statuses(result.stdout))).toEqual(new Set(['not_found']));
   });
 });
 

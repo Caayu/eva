@@ -5,11 +5,15 @@ export { SCHEMA_VERSION } from './contract.js';
 export type {
   CliResponse,
   ConfigData,
+  DoctorData,
   Environment,
   ErrorCode,
   ErrorDetail,
   ErrorResponse,
   SuccessResponse,
+  ToolId,
+  ToolReport,
+  ToolStatus,
   ValueSource,
   VersionData,
 } from './contract.js';

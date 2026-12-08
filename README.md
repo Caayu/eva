@@ -8,9 +8,9 @@ improve software, regardless of the underlying model.
 ## Status
 
 **Early foundation (v0.1.0, unreleased).** The repository contains the project setup and a minimal
-command-line interface that prints its help, its version and the environment and configuration it
-resolves. EVA does not yet analyze, index or modify any code, and it is not published to any package
-registry.
+command-line interface that prints its help and version, the environment and configuration it
+resolves, and which development tools are on `PATH`. EVA does not yet analyze, index or modify any
+code, and it is not published to any package registry.
 
 See the [roadmap](docs/ROADMAP.md) for what is planned.
 
@@ -39,6 +39,9 @@ So far the CLI has been tested only on Windows.
 | `eva config`         | Prints the resolved environment and settings |
 | `eva config --json`  | Prints the same as JSON                      |
 | `eva config --help`  | Prints the help of the `config` command      |
+| `eva doctor`         | Reports which development tools are on PATH  |
+| `eva doctor --json`  | Prints the same as JSON                      |
+| `eva doctor --help`  | Prints the help of the `doctor` command      |
 
 ```console
 $ eva version
@@ -56,7 +59,7 @@ $ eva scan --json
 ```
 
 Arguments are checked from left to right and the first invalid one is reported. `--json` is accepted
-only by the `version` and `config` commands. `--help` takes precedence over running a command.
+only by the `version`, `config` and `doctor` commands. `--help` takes precedence over running a command.
 
 ### Environment and configuration
 
@@ -136,9 +139,107 @@ $ eva config --cwd missing --json
   This does not isolate EVA from the file system: symbolic links are followed, another process may
   change the contents while they are read, and a stalled network or virtual file system can block.
   The workspace check likewise only reflects the moment it ran.
-- The workspace is not inspected: EVA does not detect repositories, languages or tools.
+- The workspace is not inspected: EVA does not detect repositories or languages.
 - JSON comments and trailing commas are not accepted. Errors about invalid JSON give no line number,
   so that file contents are never echoed.
+
+### Tool discovery
+
+`eva doctor` looks on `PATH` for these commands:
+
+| Identifier | Command names, most preferred first                       |
+| ---------- | --------------------------------------------------------- |
+| `node`     | `node`                                                    |
+| `npm`      | `npm`                                                     |
+| `git`      | `git`                                                     |
+| `ripgrep`  | `rg`                                                      |
+| `python`   | `python3`, `python`; on Windows `python`, `py`, `python3` |
+| `rust`     | `rustc`                                                   |
+| `cargo`    | `cargo`                                                   |
+| `cmake`    | `cmake`                                                   |
+| `gcc`      | `gcc`                                                     |
+| `clang`    | `clang`                                                   |
+| `msvc`     | `cl`, on Windows only                                     |
+
+Each command name is looked up in every directory, in `PATH` order, before the next name is tried.
+Only `PATH` and `PATHEXT` are read from the environment.
+
+- **Linux and macOS:** a match is a regular file with execute permission. Links are followed.
+- **Windows:** names are completed with the extensions in `PATHEXT`, in order, or with `.com`,
+  `.exe`, `.bat` and `.cmd` if it is unset. App execution aliases, such as those in
+  `WindowsApps`, are reported and labeled.
+- Empty and relative entries are never searched, so the current directory is only searched if
+  `PATH` names it by an absolute path. On Windows, entries must start with a drive letter: UNC and
+  device paths are ignored too.
+
+A tool is `found`, `not_found` or `unsupported` (MSVC outside Windows). Missing tools are a normal
+result: the exit code is `0`.
+
+Example on Windows, with `PATH` limited to three installation directories and one relative entry,
+`tools`:
+
+```console
+$ eva doctor
+TOOL     STATUS       VERSION   PATH
+node     found        24.12.0   C:\Program Files\nodejs\node.exe
+npm      found        -         C:\Program Files\nodejs\npm.cmd
+git      found        -         C:\Program Files\Git\cmd\git.exe
+ripgrep  not found    -         -
+python   not found    -         -
+rust     not found    -         -
+cargo    not found    -         -
+cmake    found        -         C:\Program Files\CMake\bin\cmake.exe
+gcc      not found    -         -
+clang    not found    -         -
+msvc     not found    -         -
+
+Notes:
+- npm: Batch script, which runs through cmd.exe.
+- msvc: MSVC is usually on PATH only in a Visual Studio developer shell.
+- Files are matched by name and never executed: a found tool may not work or be trustworthy.
+- A version is null unless it is known without running the tool.
+- Ignored PATH entries that are not local absolute paths: 1.
+```
+
+The JSON form is a single line; it is wrapped and shortened to two tools here:
+
+```json
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "data": {
+    "tools": [
+      {
+        "id": "node",
+        "status": "found",
+        "path": "C:\\Program Files\\nodejs\\node.exe",
+        "version": "24.12.0",
+        "limitations": []
+      },
+      { "id": "ripgrep", "status": "not_found", "path": null, "version": null, "limitations": [] }
+    ],
+    "limitations": [
+      "Files are matched by name and never executed: a found tool may not work or be trustworthy.",
+      "A version is null unless it is known without running the tool.",
+      "Ignored PATH entries that are not local absolute paths: 1."
+    ]
+  }
+}
+```
+
+#### Limitations
+
+- **Presence is not proof.** Files are matched by name only and are never executed, opened or
+  verified. A found file may be broken, be a different program or be malicious.
+- **Versions:** only that of the Node.js running EVA is reported, when it is the one found. All
+  others are `null`.
+- Only `PATH` is searched. Installations elsewhere are reported as `not_found`; in particular MSVC
+  outside a developer shell. Shell aliases and functions are not seen.
+- A shell may resolve a command differently, for example by searching the current directory first on
+  Windows.
+- EVA makes no network requests, but a mapped drive, network mount or link on `PATH` is read like
+  any directory, which may reach the network or be slow.
+- The Linux and macOS rules are tested only against a simulated file system.
 
 ### Output streams
 
@@ -183,6 +284,31 @@ interface VersionData {
   version: string;
 }
 
+// `data` of `eva doctor --json`
+interface DoctorData {
+  tools: {
+    id: ToolId;
+    status: 'found' | 'not_found' | 'unsupported';
+    path: string | null; // absolute
+    version: string | null;
+    limitations: string[]; // human-readable
+  }[];
+  limitations: string[]; // human-readable
+}
+
+type ToolId =
+  | 'node'
+  | 'npm'
+  | 'git'
+  | 'ripgrep'
+  | 'python'
+  | 'rust'
+  | 'cargo'
+  | 'cmake'
+  | 'gcc'
+  | 'clang'
+  | 'msvc';
+
 // `data` of `eva config --json`
 interface ConfigData {
   environment: {
@@ -198,8 +324,9 @@ interface ConfigData {
 ```
 
 `schemaVersion` changes only when a field is removed or renamed, or its type or meaning changes. New
-fields and error codes may appear without a new version, so ignore unknown fields and treat unknown
-codes as a generic failure. `message` is meant for humans and its wording may change.
+fields, error codes and tool identifiers may appear without a new version, so ignore unknown fields
+and tools and treat unknown codes as a generic failure. `message` and `limitations` are meant for
+humans and their wording may change.
 
 These types and the `SCHEMA_VERSION` constant are exported by the library entrypoint. Importing it
 does not run the CLI.
@@ -238,7 +365,7 @@ npm run check
 ## Project layout
 
 ```text
-src/      Environment and configuration resolution, and the JSON contract
+src/      Environment, configuration and tool discovery, and the JSON contract
 src/cli/  Command-line interface
 tests/    Vitest unit and integration tests
 docs/     Project documentation

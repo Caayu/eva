@@ -2,10 +2,18 @@ import { parseArgs } from 'node:util';
 import { resolveConfiguration } from '../config.js';
 import type { ConfigOptions } from '../config.js';
 import { SCHEMA_VERSION } from '../contract.js';
-import type { CliResponse, ConfigData, ErrorCode, ErrorDetail, VersionData } from '../contract.js';
+import type {
+  CliResponse,
+  ConfigData,
+  DoctorData,
+  ErrorCode,
+  ErrorDetail,
+  VersionData,
+} from '../contract.js';
 import { EvaError } from '../errors.js';
 import { escapeControls, safeStringify } from '../escape.js';
 import { VERSION } from '../index.js';
+import { discoverTools } from '../tools.js';
 
 /** Exit code 1 is left to Node.js, which uses it for uncaught exceptions. */
 export const EXIT_CODE = { success: 0, usageError: 2, configurationError: 3 } as const;
@@ -23,15 +31,17 @@ Usage:
   eva [options]
   eva version [--json]
   eva config [--cwd <path>] [--config <path>] [--json]
+  eva doctor [--json]
 
 Commands:
   version    Print the EVA version
   config     Print the resolved environment and configuration
+  doctor     Report which development tools are on PATH
 
 Options:
   --help     Show this help
   --version  Print the EVA version
-  --json     Print a JSON response (version and config commands)
+  --json     Print a JSON response (version, config and doctor commands)
 
 Exit codes:
   0  Success
@@ -58,6 +68,22 @@ Precedence: command-line options, then the configuration file, then defaults.
 No configuration file is loaded unless --config is given.
 `;
 
+const DOCTOR_HELP = `Report which development tools are on PATH
+
+Usage:
+  eva doctor [--json]
+
+Options:
+  --json  Print a JSON response
+  --help  Show this help
+
+Looks for Node.js, npm, Git, ripgrep, Python, Rust, Cargo, CMake, GCC, Clang
+and MSVC in the absolute directories of PATH.
+
+Nothing is executed or installed, so a found tool may not work or be
+trustworthy. Missing tools do not make the command fail.
+`;
+
 const OPTIONS = {
   help: { type: 'boolean' },
   version: { type: 'boolean' },
@@ -68,9 +94,16 @@ const OPTIONS = {
 
 type Invocation =
   | { readonly action: 'help'; readonly json: boolean; readonly text: string }
-  | { readonly action: 'version'; readonly json: boolean }
+  | { readonly action: 'version' | 'doctor'; readonly json: boolean }
   | { readonly action: 'config'; readonly json: boolean; readonly options: ConfigOptions }
   | { readonly action: 'fail'; readonly json: boolean; readonly error: ErrorDetail };
+
+/** The help printed for `eva <command> --help`. */
+const COMMAND_HELP = { version: HELP, config: CONFIG_HELP, doctor: DOCTOR_HELP } as const;
+
+function isCommand(value: string): value is keyof typeof COMMAND_HELP {
+  return Object.hasOwn(COMMAND_HELP, value);
+}
 
 /** Validates arguments from left to right and reports the first invalid one. */
 function parse(args: readonly string[]): Invocation {
@@ -101,14 +134,14 @@ function parse(args: readonly string[]): Invocation {
 
   const flags = new Set<string>();
   const paths: { cwd?: string; config?: string } = {};
-  let command: 'version' | 'config' | undefined;
+  let command: keyof typeof COMMAND_HELP | undefined;
 
   for (const token of tokens) {
     if (token.kind === 'positional') {
       if (command !== undefined) {
         return fail('INVALID_ARGUMENT', `Unexpected argument: ${quote(token.value)}`);
       }
-      if (token.value !== 'version' && token.value !== 'config') {
+      if (!isCommand(token.value)) {
         return fail('UNKNOWN_COMMAND', `Unknown command: ${quote(token.value)}`);
       }
       command = token.value;
@@ -136,7 +169,7 @@ function parse(args: readonly string[]): Invocation {
   }
 
   if (json && command === undefined) {
-    return fail('INVALID_ARGUMENT', 'Option --json requires the version or config command');
+    return fail('INVALID_ARGUMENT', 'Option --json requires the version, config or doctor command');
   }
   const [pathOption] = Object.keys(paths);
   if (command !== 'config' && pathOption !== undefined) {
@@ -156,15 +189,18 @@ function parse(args: readonly string[]): Invocation {
     if (command === 'config') {
       return { action: 'config', json, options: paths };
     }
+    if (command === 'doctor') {
+      return { action: 'doctor', json };
+    }
     if (command === 'version' || flags.has('version')) {
       return { action: 'version', json };
     }
   }
-  return { action: 'help', json, text: command === 'config' ? CONFIG_HELP : HELP };
+  return { action: 'help', json, text: command === undefined ? HELP : COMMAND_HELP[command] };
 }
 
 /** Serializes a response as a single line. In JSON mode it is the only thing written to stdout. */
-function toJson(response: CliResponse<VersionData | ConfigData>): string {
+function toJson(response: CliResponse<VersionData | ConfigData | DoctorData>): string {
   return `${safeStringify(response)}\n`;
 }
 
@@ -195,13 +231,38 @@ function formatConfig({ environment, configFile, sources }: ConfigData): string 
     .join('');
 }
 
+const STATUS_LABEL = {
+  found: 'found',
+  not_found: 'not found',
+  unsupported: 'unsupported',
+} as const;
+
+function formatDoctor({ tools, limitations }: DoctorData): string {
+  const row = (id: string, status: string, version: string, path: string): string =>
+    `${id.padEnd(9)}${status.padEnd(13)}${version.padEnd(9)} ${path}`.trimEnd();
+  const rows = tools.map(({ id, status, version, path }) =>
+    row(id, STATUS_LABEL[status], version ?? '-', escapeControls(path ?? '-')),
+  );
+  const notes = [
+    ...tools.flatMap(({ id, limitations }) => limitations.map((text) => `${id}: ${text}`)),
+    ...limitations,
+  ].map((note) => `- ${note}`);
+
+  return [row('TOOL', 'STATUS', 'VERSION', 'PATH'), ...rows, '', 'Notes:', ...notes, ''].join('\n');
+}
+
 /**
  * Runs the CLI for the given arguments (without the Node.js and script paths).
  *
  * @param workingDirectory Absolute directory that relative paths refer to. Defaults to that of the
  *   process.
+ * @param environment Environment variables; only `PATH` and `PATHEXT` are read, by `doctor`.
  */
-export function run(args: readonly string[], workingDirectory?: string): CliResult {
+export function run(
+  args: readonly string[],
+  workingDirectory?: string,
+  environment: NodeJS.ProcessEnv = process.env,
+): CliResult {
   const invocation = parse(args);
   const { json } = invocation;
 
@@ -220,6 +281,16 @@ export function run(args: readonly string[], workingDirectory?: string): CliResu
             })
           : `${VERSION}\n`,
       );
+    case 'doctor': {
+      const data = discoverTools({
+        platform: process.platform,
+        searchPath: environment['PATH'],
+        pathExt: environment['PATHEXT'],
+      });
+      return succeed(
+        json ? toJson({ schemaVersion: SCHEMA_VERSION, ok: true, data }) : formatDoctor(data),
+      );
+    }
     case 'config':
       try {
         const data = resolveConfiguration(invocation.options, workingDirectory ?? process.cwd());
